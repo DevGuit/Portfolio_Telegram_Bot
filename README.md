@@ -14,10 +14,14 @@ A Telegram bot that monitors stock news, analyzes sentiment with AI, and sends y
 
 ## Quick Start
 
+### Local Development
 ```bash
 # 1. Install
 git clone https://github.com/DevGuit/Portfolio_Telegram_Bot.git
 cd stock-news-monitor
+
+# Install dependencies (CPU-only PyTorch - faster and smaller)
+export PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
 uv sync
 
 # 2. Set up credentials
@@ -27,6 +31,24 @@ cp .env.example .env
 # 3. Run
 uv run python main.py
 ```
+
+### Docker (Production/Server) - Recommended
+```bash
+# 1. Clone repository
+git clone https://github.com/DevGuit/Portfolio_Telegram_Bot.git
+cd stock-news-monitor
+
+# 2. Set up credentials
+cp .env.example .env
+# Edit .env with your bot token and chat ID
+
+# 3. Start with Docker (builds, starts, and shows logs)
+./start_docker.sh
+
+# To stop: docker-compose down
+```
+
+See [DOCUMENTATION.md](DOCUMENTATION.md#docker-deployment) for detailed Docker deployment instructions.
 
 ## Setup
 

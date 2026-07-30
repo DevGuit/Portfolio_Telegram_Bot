@@ -228,8 +228,19 @@ Portfolio Updates (add/remove stocks and ETFs via chat commands)
 - `lxml`: XML/HTML parser backend for BeautifulSoup (faster than default)
 - `python-telegram-bot`: Async Telegram Bot API client
 - `transformers`: HuggingFace library for FinBERT
-- `torch`: PyTorch (FinBERT backend)
+- `torch`: PyTorch (FinBERT backend) - **CPU-only version recommended**
 - `python-dotenv`: Load environment variables from .env file
+
+**Note on PyTorch**: By default, PyTorch installs with CUDA support (~2GB download). For this bot, **CPU-only is sufficient** and much smaller (~200MB). To install CPU-only version:
+
+```bash
+# Local development
+export PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
+uv sync
+
+# Docker (already configured in Dockerfile)
+# Uses CPU-only PyTorch automatically
+```
 
 ### Development
 - `pytest`: Test runner and framework
@@ -276,9 +287,18 @@ Edit `json/telegram_config.json`:
 ```
 
 ### 6. Run the Bot
+
+**Option A: Local Development (using uv)**
 ```bash
 uv run python main.py
 ```
+
+**Option B: Docker (recommended for production/servers)**
+```bash
+docker-compose up -d
+```
+
+See [Docker Deployment](#docker-deployment) section below for detailed Docker instructions.
 
 ## Current Features
 
@@ -386,6 +406,199 @@ When adding features, follow the established patterns documented above.
   - `/add BITCOIN` → Suggests: BITO, GBTC
 - Search ticker on StockAnalysis first if unsure
 
+## Docker Deployment
+
+### Prerequisites
+- Docker Engine 20.10+ and Docker Compose 2.0+
+- Configured `.env` file with bot credentials
+
+### Quick Start (Production/Server)
+
+1. **Ensure `.env` file is configured** (see Configuration Setup above)
+
+2. **Build and start the container:**
+   ```bash
+   docker-compose up -d
+   ```
+
+3. **Check logs:**
+   ```bash
+   docker-compose logs -f
+   ```
+
+4. **Stop the container:**
+   ```bash
+   docker-compose down
+   ```
+
+### Docker Commands Reference
+
+**Build the image:**
+```bash
+docker-compose build
+```
+
+**Start in foreground (see logs):**
+```bash
+docker-compose up
+```
+
+**Start in background (detached):**
+```bash
+docker-compose down -d
+```
+
+**View logs:**
+```bash
+# All logs
+docker-compose logs
+
+# Follow logs (live)
+docker-compose logs -f
+
+# Last 100 lines
+docker-compose logs --tail=100
+```
+
+**Restart the bot:**
+```bash
+docker-compose restart
+```
+
+**Stop and remove container:**
+```bash
+docker-compose down
+```
+
+**Check container status:**
+```bash
+docker-compose ps
+```
+
+**Execute commands inside container:**
+```bash
+# Open shell
+docker-compose exec stock-news-bot /bin/bash
+
+# Run a Python script
+docker-compose exec stock-news-bot uv run python -c "print('Hello')"
+```
+
+### Persistent Data with Docker
+
+The Docker setup uses volumes to persist important data:
+
+1. **Model cache** (`data/models/`): FinBERT model (~500MB) - persists across restarts
+2. **News cache** (`data/news_cache.json`): Prevents duplicate notifications
+3. **Portfolio** (`json/portfolio.json`): Can be edited on host or via Telegram commands
+
+**To edit portfolio on server:**
+```bash
+# Edit on host (changes reflected in container)
+nano json/portfolio.json
+
+# OR use Telegram commands
+# /addstock AAPL
+# /remove AAPL
+```
+
+### Server Deployment Workflow
+
+**Initial deployment on server:**
+```bash
+# 1. Clone or copy repository to server
+git clone <your-repo-url> /opt/stock-news-bot
+cd /opt/stock-news-bot
+
+# 2. Configure environment
+cp .env.example .env
+nano .env  # Add your TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
+
+# 3. Configure portfolio (optional - can also use Telegram commands)
+nano json/portfolio.json
+
+# 4. Start the bot
+docker-compose up -d
+
+# 5. Verify it's running
+docker-compose logs -f
+```
+
+**Updating the bot on server:**
+```bash
+# 1. Pull latest changes
+git pull
+
+# 2. Rebuild and restart
+docker-compose down
+docker-compose build
+docker-compose up -d
+
+# 3. Check logs
+docker-compose logs -f
+```
+
+### Resource Requirements
+
+**Minimum:**
+- RAM: 512MB (container will use ~1GB with FinBERT loaded)
+- CPU: 1 core
+- Disk: 1GB (mainly for FinBERT model cache)
+
+**Recommended:**
+- RAM: 2GB
+- CPU: 2 cores
+- Disk: 2GB
+
+The `docker-compose.yml` includes resource limits that can be adjusted based on your server.
+
+### Docker Image Details
+
+**Base Image:** `python:3.12-slim-bookworm`
+**Build Strategy:** Multi-stage build for smaller image size
+**Security:** Runs as non-root user (`appuser`)
+**Health Check:** Monitors Python process every 30 seconds
+
+### Troubleshooting Docker Deployment
+
+**Container exits immediately:**
+```bash
+# Check logs
+docker-compose logs
+
+# Common issues:
+# - Missing .env file
+# - Invalid TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID
+# - Network connectivity issues
+```
+
+**High memory usage:**
+```bash
+# Check memory usage
+docker stats stock-news-bot
+
+# FinBERT model uses ~1GB RAM (this is normal)
+# Adjust limits in docker-compose.yml if needed
+```
+
+**Can't connect to Telegram:**
+```bash
+# Check if container has internet access
+docker-compose exec stock-news-bot ping -c 3 api.telegram.org
+
+# Check firewall rules on server
+# Ensure outbound HTTPS (443) is allowed
+```
+
+**Model not downloading:**
+```bash
+# Check volume permissions
+ls -la data/models/
+
+# Ensure the directory is writable
+chmod -R 755 data/
+```
+
 ## Testing the System
 
 ### Test Individual Scrapers
@@ -414,14 +627,19 @@ uv run pytest tests/test_stockanalysis_scraper.py -v
 uv run pytest tests/test_helpers.py -v
 ```
 
-### Full System Test
+### Full System Test (Local)
 ```bash
 uv run python main.py
 ```
 
+### Full System Test (Docker)
+```bash
+docker-compose up
+```
+
 Then interact via Telegram:
 1. Send `/start` to your bot
-2. Send `/add AAPL`
+2. Send `/addstock AAPL`
 3. Wait for news update
 4. Send `/list` to confirm
-5. Press Ctrl+C to stop
+5. Press Ctrl+C to stop (local) or `docker-compose down` (Docker)

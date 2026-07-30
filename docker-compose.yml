@@ -1,0 +1,45 @@
+version: '3.8'
+
+services:
+  stock-news-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: stock-news-monitor:latest
+    container_name: stock-news-bot
+
+    # Environment variables from .env file
+    env_file:
+      - .env
+
+    # Volumes for persistent data
+    volumes:
+      # Model cache (FinBERT ~500MB - persists across container restarts)
+      - ./data/models:/app/data/models
+      # News cache (prevents duplicate notifications)
+      - ./data/news_cache.json:/app/data/news_cache.json
+      # Portfolio configuration (optional - can also manage via Telegram commands)
+      - ./json/portfolio.json:/app/json/portfolio.json
+
+    # Restart policy
+    restart: unless-stopped
+
+    # Resource limits (adjust based on your server)
+    deploy:
+      resources:
+        limits:
+          memory: 2G  # FinBERT needs ~1GB RAM
+          cpus: '2.0'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+
+    # Logging configuration
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Network mode (bridge is default, but explicit for clarity)
+    network_mode: bridge
