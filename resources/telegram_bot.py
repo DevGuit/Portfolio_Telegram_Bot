@@ -140,38 +140,8 @@ class StockNewsBot:
         )
 
         try:
-            import asyncio
-
-            def validate_portfolio_sync():
-                """Validate portfolio synchronously."""
-                from resources.stockanalysis_scraper import StockAnalysisScraper
-
-                results = {
-                    "stocks": {"valid": [], "invalid": []},
-                    "etf": {"valid": [], "invalid": []},
-                }
-                scraper = StockAnalysisScraper(timeout=5)
-
-                # Validate stocks
-                for ticker in portfolio.get("stocks", []):
-                    try:
-                        scraper.fetch_news(ticker, max_news=1, asset_type="stocks")
-                        results["stocks"]["valid"].append(ticker)
-                    except Exception:
-                        results["stocks"]["invalid"].append(ticker)
-
-                # Validate ETFs
-                for ticker in portfolio.get("etf", []):
-                    try:
-                        scraper.fetch_news(ticker, max_news=1, asset_type="etf")
-                        results["etf"]["valid"].append(ticker)
-                    except Exception:
-                        results["etf"]["invalid"].append(ticker)
-
-                return results
-
             # Run validation in thread to avoid blocking
-            validation_results = await asyncio.to_thread(validate_portfolio_sync)
+            validation_results = await self._validate_portfolio_async(portfolio)
 
             stocks_valid = validation_results["stocks"]["valid"]
             stocks_invalid = validation_results["stocks"]["invalid"]
@@ -532,55 +502,138 @@ class StockNewsBot:
             )
 
     async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
-        """Handle /status command - show welcome message with portfolio and links."""
+        """Handle /status command - show status with validated portfolio and links."""
         portfolio = self._load_portfolio()
 
         total = len(portfolio.get("stocks", [])) + len(portfolio.get("etf", []))
 
-        msg = "📈 Stock News Monitor Status\n\n"
-
         if total == 0:
+            msg = "📈 Stock News Monitor Status\n\n"
             msg += "📭 Your portfolio is empty.\n\n"
             msg += "Use /addstock or /addetf to add tickers and start monitoring!"
             await update.message.reply_text(msg)
             return
 
-        msg += f"✅ Monitoring {total} tickers\n\n"
+        # Show loading message
+        loading_msg = await update.message.reply_text(
+            f"🔍 Loading status and validating {total} tickers...\nThis may take a moment."
+        )
 
-        # Show polling status
-        if self.polling_enabled:
-            msg += "🟢 Automatic polling: RUNNING\n"
-            msg += "   (Checking for news every 30 seconds)\n\n"
-        else:
-            msg += "⚪ Automatic polling: STOPPED\n"
-            msg += "   Use /run to start automatic updates\n\n"
+        try:
+            # Validate portfolio
+            validation_results = await self._validate_portfolio_async(portfolio)
+            stocks_valid = validation_results["stocks"]["valid"]
+            stocks_invalid = validation_results["stocks"]["invalid"]
+            etf_valid = validation_results["etf"]["valid"]
+            etf_invalid = validation_results["etf"]["invalid"]
 
-        # Show stocks with links
-        if portfolio.get("stocks"):
-            msg += f"📊 Stocks ({len(portfolio['stocks'])}):\n"
-            for ticker in portfolio["stocks"]:
-                msg += f"  • {ticker}: https://stockanalysis.com/stocks/{ticker.lower()}/\n"
-            msg += "\n"
+            total_valid = len(stocks_valid) + len(etf_valid)
+            total_invalid = len(stocks_invalid) + len(etf_invalid)
 
-        # Show ETFs with links
-        if portfolio.get("etf"):
-            msg += f"📈 ETFs ({len(portfolio['etf'])}):\n"
-            for ticker in portfolio["etf"]:
-                msg += (
-                    f"  • {ticker}: https://stockanalysis.com/etf/{ticker.lower()}/\n"
-                )
-            msg += "\n"
+            # Build status message
+            msg = "📈 Stock News Monitor Status\n\n"
 
-        msg += "💡 Quick Actions:\n"
-        if not self.polling_enabled:
-            msg += "  • /run - Start automatic polling\n"
-        else:
-            msg += "  • /stop - Stop automatic polling\n"
-        msg += "  • /news - Get latest news now\n"
-        msg += "  • /list - View portfolio with validation\n"
-        msg += "  • /help - Show all commands"
+            if total_valid == 0:
+                msg += "📭 No valid tickers in portfolio.\n\n"
+                if total_invalid > 0:
+                    msg += f"⚠️ Found {total_invalid} invalid tickers.\n\n"
+                    msg += "Use /list to see details or /remove_invalid to clean up."
+                else:
+                    msg += (
+                        "Use /addstock or /addetf to add tickers and start monitoring!"
+                    )
+                await loading_msg.edit_text(msg)
+                return
 
-        await update.message.reply_text(msg, disable_web_page_preview=True)
+            msg += f"✅ Monitoring {total_valid} valid ticker{'s' if total_valid != 1 else ''}"
+            if total_invalid > 0:
+                msg += f" ({total_invalid} invalid)"
+            msg += "\n\n"
+
+            # Show polling status
+            if self.polling_enabled:
+                msg += "🟢 Automatic polling: RUNNING\n"
+                msg += "   (Checking for news every 30 seconds)\n\n"
+            else:
+                msg += "⚪ Automatic polling: STOPPED\n"
+                msg += "   Use /run to start automatic updates\n\n"
+
+            # Show ONLY valid stocks with links
+            if stocks_valid:
+                msg += f"📊 Valid Stocks ({len(stocks_valid)}):\n"
+                for ticker in stocks_valid:
+                    msg += f"  • {ticker}: https://stockanalysis.com/stocks/{ticker.lower()}/\n"
+                msg += "\n"
+
+            # Show ONLY valid ETFs with links
+            if etf_valid:
+                msg += f"📈 Valid ETFs ({len(etf_valid)}):\n"
+                for ticker in etf_valid:
+                    msg += f"  • {ticker}: https://stockanalysis.com/etf/{ticker.lower()}/\n"
+                msg += "\n"
+
+            # Show invalid tickers warning if any
+            if total_invalid > 0:
+                msg += f"⚠️ Invalid Tickers ({total_invalid}):\n"
+                if stocks_invalid:
+                    msg += f"  • Stocks: {', '.join(stocks_invalid)}\n"
+                if etf_invalid:
+                    msg += f"  • ETFs: {', '.join(etf_invalid)}\n"
+                msg += "\n💡 Tip: Use /remove_invalid to remove all invalid tickers\n\n"
+
+            # Quick actions
+            msg += "💡 Quick Actions:\n"
+            if not self.polling_enabled:
+                msg += "  • /run - Start automatic polling\n"
+            else:
+                msg += "  • /stop - Stop automatic polling\n"
+            msg += "  • /news - Get latest news now\n"
+            msg += "  • /list - View portfolio with validation\n"
+            msg += "  • /help - Show all commands"
+
+            await loading_msg.edit_text(msg, disable_web_page_preview=True)
+
+        except Exception as e:
+            logger.error(f"Error validating portfolio in /status: {e}")
+            # Fallback: show all tickers without validation
+            msg = "📈 Stock News Monitor Status\n\n"
+            msg += f"⚠️ Error validating portfolio: {str(e)}\n"
+            msg += "Showing all tickers without validation.\n\n"
+
+            msg += f"✅ Monitoring {total} tickers\n\n"
+
+            # Show polling status
+            if self.polling_enabled:
+                msg += "🟢 Automatic polling: RUNNING\n"
+                msg += "   (Checking for news every 30 seconds)\n\n"
+            else:
+                msg += "⚪ Automatic polling: STOPPED\n"
+                msg += "   Use /run to start automatic updates\n\n"
+
+            # Show stocks with links
+            if portfolio.get("stocks"):
+                msg += f"📊 Stocks ({len(portfolio['stocks'])}):\n"
+                for ticker in portfolio["stocks"]:
+                    msg += f"  • {ticker}: https://stockanalysis.com/stocks/{ticker.lower()}/\n"
+                msg += "\n"
+
+            # Show ETFs with links
+            if portfolio.get("etf"):
+                msg += f"📈 ETFs ({len(portfolio['etf'])}):\n"
+                for ticker in portfolio["etf"]:
+                    msg += f"  • {ticker}: https://stockanalysis.com/etf/{ticker.lower()}/\n"
+                msg += "\n"
+
+            msg += "💡 Quick Actions:\n"
+            if not self.polling_enabled:
+                msg += "  • /run - Start automatic polling\n"
+            else:
+                msg += "  • /stop - Stop automatic polling\n"
+            msg += "  • /news - Get latest news now\n"
+            msg += "  • /list - View portfolio with validation\n"
+            msg += "  • /help - Show all commands"
+
+            await loading_msg.edit_text(msg, disable_web_page_preview=True)
 
     async def cmd_run(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """Handle /run command - start automatic news polling."""
@@ -663,6 +716,53 @@ class StockNewsBot:
             except Exception as e:
                 logger.warning(f"Ticker validation failed for {ticker}: {e}")
                 return False
+
+        return await asyncio.to_thread(validate_sync)
+
+    async def _validate_portfolio_async(
+        self, portfolio: dict[str, list[str]]
+    ) -> dict[str, dict[str, list[str]]]:
+        """Validate portfolio asynchronously without blocking event loop.
+
+        Args:
+            portfolio: Dictionary with stocks and etf lists.
+
+        Returns:
+            Dictionary with validation results:
+            {
+                "stocks": {"valid": [...], "invalid": [...]},
+                "etf": {"valid": [...], "invalid": [...]}
+            }
+        """
+        import asyncio
+
+        def validate_sync():
+            """Validate portfolio synchronously."""
+            from resources.stockanalysis_scraper import StockAnalysisScraper
+
+            results = {
+                "stocks": {"valid": [], "invalid": []},
+                "etf": {"valid": [], "invalid": []},
+            }
+            scraper = StockAnalysisScraper(timeout=5)
+
+            # Validate stocks
+            for ticker in portfolio.get("stocks", []):
+                try:
+                    scraper.fetch_news(ticker, max_news=1, asset_type="stocks")
+                    results["stocks"]["valid"].append(ticker)
+                except Exception:
+                    results["stocks"]["invalid"].append(ticker)
+
+            # Validate ETFs
+            for ticker in portfolio.get("etf", []):
+                try:
+                    scraper.fetch_news(ticker, max_news=1, asset_type="etf")
+                    results["etf"]["valid"].append(ticker)
+                except Exception:
+                    results["etf"]["invalid"].append(ticker)
+
+            return results
 
         return await asyncio.to_thread(validate_sync)
 
