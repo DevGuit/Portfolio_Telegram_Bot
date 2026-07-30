@@ -11,8 +11,9 @@ COPY pyproject.toml uv.lock ./
 
 # Install dependencies using uv
 # Force CPU-only PyTorch to reduce build time and image size (no CUDA)
+# Note: Not using --frozen because lock file contains CUDA version
 ENV PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
-RUN uv sync --frozen --no-dev
+RUN uv sync --no-dev
 ENV PIP_INDEX_URL=https://pypi.org/simple
 
 # Final stage - minimal runtime image
@@ -46,10 +47,11 @@ RUN mkdir -p data/models data && \
 # Switch to non-root user
 USER appuser
 
-# Install dependencies (using the lock file from builder)
+# Install dependencies
 # Force CPU-only PyTorch
+# Note: Not using --frozen because lock file contains CUDA version
 ENV PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
-RUN uv sync --frozen
+RUN uv sync
 ENV PIP_INDEX_URL=https://pypi.org/simple
 
 # Expose port (not strictly necessary for Telegram bot, but good practice)
