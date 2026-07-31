@@ -234,12 +234,11 @@ Portfolio Updates (add/remove stocks and ETFs via chat commands)
 **Note on PyTorch**: By default, PyTorch installs with CUDA support (~2GB download). For this bot, **CPU-only is sufficient** and much smaller (~200MB). To install CPU-only version:
 
 ```bash
-# Local development
-export PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
-uv sync
+# Local development (same command as Docker)
+uv sync --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
 
 # Docker (already configured in Dockerfile)
-# Uses CPU-only PyTorch automatically
+# Uses CPU-only PyTorch automatically with the same command
 ```
 
 ### Development

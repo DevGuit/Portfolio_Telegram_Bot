@@ -1,58 +1,40 @@
 # Dockerfile for Stock News Monitor Telegram Bot
-# Multi-stage build for smaller final image
+# Single-stage build for simplicity
 
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS builder
-
-# Set working directory
-WORKDIR /app
-
-# Copy dependency files first for better caching
-COPY pyproject.toml uv.lock ./
-
-# Install dependencies using uv
-# Force CPU-only PyTorch to reduce build time and image size (no CUDA)
-# Note: Not using --frozen because lock file contains CUDA version
-ENV PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
-RUN uv sync --no-dev
-ENV PIP_INDEX_URL=https://pypi.org/simple
-
-# Final stage - minimal runtime image
 FROM python:3.12-slim-bookworm
 
-# Install system dependencies for torch and other packages
+# Install system dependencies
 RUN apt-get update && apt-get install -y \
+    curl \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user for security
+# Install uv
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+# Create non-root user
 RUN useradd --create-home --shell /bin/bash appuser
 
 # Set working directory
 WORKDIR /app
 
-# Copy uv from builder stage
-COPY --from=builder /root/.local /root/.local
-ENV PATH="/root/.local/bin:$PATH"
-
-# Copy project files
-COPY pyproject.toml uv.lock ./
+# Copy project files (excluding uv.lock to allow fresh resolution)
+COPY pyproject.toml ./
 COPY main.py helpers.py ./
 COPY resources/ resources/
 COPY json/ json/
 
-# Create data directory for model cache and news cache
+# Create data directory and set ownership
 RUN mkdir -p data/models data && \
     chown -R appuser:appuser /app
 
 # Switch to non-root user
 USER appuser
 
-# Install dependencies
-# Force CPU-only PyTorch
-# Note: Not using --frozen because lock file contains CUDA version
-ENV PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
-RUN uv sync
-ENV PIP_INDEX_URL=https://pypi.org/simple
+# Install dependencies with CPU-only PyTorch
+# Not copying uv.lock so it resolves fresh with CPU-only PyTorch from the extra index
+# Use unsafe-best-match to allow getting newer versions from PyPI if PyTorch index has older ones
+RUN uv sync --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
 
 # Expose port (not strictly necessary for Telegram bot, but good practice)
 EXPOSE 8080

@@ -21,8 +21,7 @@ git clone https://github.com/DevGuit/Portfolio_Telegram_Bot.git
 cd stock-news-monitor
 
 # Install dependencies (CPU-only PyTorch - faster and smaller)
-export PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
-uv sync
+uv sync --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
 
 # 2. Set up credentials
 cp .env.example .env

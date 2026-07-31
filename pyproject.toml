@@ -18,9 +18,7 @@ dependencies = [
 ]
 
 # For CPU-only PyTorch (recommended - much smaller and faster):
-# Before running 'uv sync', set:
-#   export PIP_INDEX_URL=https://download.pytorch.org/whl/cpu
-# Then run: uv sync
+# Run: uv sync --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
 # This installs PyTorch without CUDA (~200MB vs ~2GB)
 
 [dependency-groups]
