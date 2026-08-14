@@ -1,0 +1,4 @@
+{
+ "polling_interval_seconds": 2,
+ "news_check_interval_seconds": 30
+}

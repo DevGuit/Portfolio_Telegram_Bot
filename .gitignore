@@ -41,7 +41,6 @@ env/
 # Project specific
 data/
 *.log
-json/telegram_config.json
 
 # Model cache (large files)
 data/models/
