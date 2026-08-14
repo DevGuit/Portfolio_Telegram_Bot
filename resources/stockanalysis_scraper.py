@@ -6,17 +6,20 @@ Data flow:
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import requests
 from bs4 import BeautifulSoup
+
+# StockAnalysis prints absolute timestamps in US market time, e.g. "EDT"/"EST"
+timezone_offsets = {"EST": -5, "EDT": -4}
 
 
 @dataclass
 class NewsItem:
     """Single news item from a scraper."""
 
-    timestamp: datetime
+    timestamp: datetime  # timezone-aware, UTC
     headline: str
     source: str
     url: str
@@ -52,6 +55,7 @@ class StockAnalysisScraper:
 
         Returns:
             List of NewsItem objects sorted by timestamp (newest first).
+            Timestamps are timezone-aware and expressed in UTC.
 
         Raises:
             requests.RequestException: If HTTP request fails.
@@ -75,134 +79,148 @@ class StockAnalysisScraper:
 
         news_items = []
 
-        # Find the "News" heading (H2 tag with "News" text)
-        news_heading = soup.find("h2", string=lambda t: t and "news" in t.lower())
-
-        news_links = []
-        if news_heading:
-            # Get the parent container and find all news links
-            # News links have /news/ in href and point to external sources
-            container = news_heading.parent
-            for _ in range(5):  # Go up parent levels to find the container
-                if container:
-                    links = container.find_all(
-                        "a", href=lambda h: h and "/news/" in h and h.startswith("http")
-                    )
-                    if links:
-                        news_links = links
-                        break
-                    container = container.parent
-
-        # Fallback: search entire page for news links if heading not found
-        if not news_links:
-            news_links = soup.find_all(
-                "a", href=lambda h: h and "/news/" in h and h.startswith("http")
-            )
-
-        for link in news_links[:max_news]:
-            try:
-                headline = link.get_text(strip=True)
-                if not headline:
-                    continue
-
-                url_path = link.get("href", "")
-
-                # Make URL absolute if relative
-                if url_path.startswith("/"):
-                    url_full = f"https://stockanalysis.com{url_path}"
-                elif not url_path.startswith("http"):
-                    url_full = f"https://stockanalysis.com/{url_path}"
-                else:
-                    url_full = url_path
-
-                # Try to find timestamp from relative time text
-                timestamp = datetime.now()  # Default to now
-                parent = link.find_parent()
-                if parent and parent.name == "h3":
-                    # Get the flex container (parent of h3)
-                    flex_container = parent.parent
-                    if flex_container:
-                        # Look for div with timestamp text (contains "ago")
-                        time_div = flex_container.find(
-                            "div", class_=lambda c: c and "text-faded" in c
-                        )
-                        if time_div:
-                            time_text = time_div.get_text(strip=True)
-                            # Parse relative time like "1 hour ago - TipRanks"
-                            timestamp = self._parse_relative_time(time_text)
-
-                # Extract source from URL domain
-                source = "StockAnalysis"
-                if url_full.startswith("http"):
-                    try:
-                        from urllib.parse import urlparse
-
-                        domain = urlparse(url_full).netloc
-                        # Remove 'www.' prefix and get main domain name
-                        domain = domain.replace("www.", "")
-                        # Capitalize first letter
-                        source = domain.split(".")[0].capitalize()
-                    except Exception:
-                        source = "StockAnalysis"
-
-                news_items.append(
-                    NewsItem(
-                        timestamp=timestamp,
-                        headline=headline,
-                        source=source,
-                        url=url_full,
-                        ticker=ticker.upper(),
-                    )
-                )
-            except Exception:
+        # Each news item is a container holding an <h3> headline and a
+        # "text-faded" div whose title attribute carries the exact publish time.
+        # The same class is used elsewhere on the page, so items are identified
+        # by the headline next to them, not by the news section heading.
+        for time_div in soup.find_all("div", class_=lambda c: c and "text-faded" in c):
+            item = time_div.parent
+            if item is None:
                 continue
 
-        return news_items
+            heading = item.find("h3")
+            if heading is None:
+                continue
 
-    def _parse_relative_time(self, time_text: str) -> datetime:
-        """Parse relative time string like '1 hour ago' or '3 minutes ago' into datetime.
+            headline = heading.get_text(strip=True)
+            if not headline:
+                continue
+
+            # The title attribute holds the exact time; the visible text only
+            # a relative one ("7 hours ago - TipRanks"), used as a fallback.
+            time_text = time_div.get_text(strip=True)
+            timestamp = self._parse_absolute_time(
+                time_div.get("title", "")
+            ) or self._parse_relative_time(time_text)
+            if timestamp is None:
+                continue
+
+            news_items.append(
+                NewsItem(
+                    timestamp=timestamp,
+                    headline=headline,
+                    source=self._parse_source(time_text),
+                    url=self._parse_article_url(heading, url),
+                    ticker=ticker.upper(),
+                )
+            )
+
+        news_items.sort(key=lambda item: item.timestamp, reverse=True)
+
+        return news_items[:max_news]
+
+    def _parse_article_url(self, heading, fallback_url: str) -> str:
+        """Extract the external article link from a headline element.
 
         Args:
-            time_text: Text like "1 hour ago - TipRanks" or "3 minutes ago - Invezz"
+            heading: BeautifulSoup <h3> tag holding the headline.
+            fallback_url: URL to use when the headline is not a link
+                (video items on ETF pages have no article link).
 
         Returns:
-            datetime object representing the time (in UTC).
+            Absolute article URL.
         """
-        # Default to now if parsing fails
-        now = datetime.now()
+        link = heading.find("a")
+        if link is None:
+            return fallback_url
 
-        # Extract just the time part (before the dash if present)
-        if " - " in time_text:
-            time_part = time_text.split(" - ")[0].strip()
-        else:
-            time_part = time_text.strip()
+        href = link.get("href", "")
+        if href.startswith("http"):
+            return href
+        if href.startswith("/"):
+            return f"{self.base_url}{href}"
 
-        # Parse patterns like "1 hour ago", "3 minutes ago", "2 days ago"
-        pattern = r"(\d+)\s*(second|minute|hour|day|week|month)s?\s*ago"
+        return fallback_url
+
+    def _parse_source(self, time_text: str) -> str:
+        """Extract the publisher name from the timestamp line.
+
+        Args:
+            time_text: Text like "7 hours ago - TipRanks".
+
+        Returns:
+            Publisher name, or "StockAnalysis" when absent.
+        """
+        if " - " not in time_text:
+            return "StockAnalysis"
+
+        return time_text.split(" - ", 1)[1].strip() or "StockAnalysis"
+
+    def _parse_absolute_time(self, time_title: str) -> datetime | None:
+        """Parse the exact publish time from a news item's title attribute.
+
+        Two formats are used by StockAnalysis:
+        "2026-08-14T13:54:56.000Z" and "Aug 13, 2026, 6:00 PM EDT".
+
+        Args:
+            time_title: Value of the title attribute.
+
+        Returns:
+            Timezone-aware datetime in UTC, or None if the format is unknown.
+        """
+        time_title = time_title.strip()
+
+        try:
+            return datetime.fromisoformat(time_title.replace("Z", "+00:00")).astimezone(
+                UTC
+            )
+        except ValueError:
+            pass
+
+        match = re.fullmatch(r"(.+?)\s+([A-Z]{2,4})", time_title)
+        if not match or match.group(2) not in timezone_offsets:
+            return None
+
+        try:
+            naive = datetime.strptime(match.group(1), "%b %d, %Y, %I:%M %p")
+        except ValueError:
+            return None
+
+        offset = timezone(timedelta(hours=timezone_offsets[match.group(2)]))
+
+        return naive.replace(tzinfo=offset).astimezone(UTC)
+
+    def _parse_relative_time(self, time_text: str) -> datetime | None:
+        """Parse relative time string like '1 hour ago' or '3 minutes ago'.
+
+        Args:
+            time_text: Text like "1 hour ago - TipRanks" or "3 minutes ago - Invezz".
+
+        Returns:
+            Timezone-aware datetime in UTC, or None if no relative time is found.
+        """
+        time_part = time_text.split(" - ")[0].strip()
+
+        pattern = r"(\d+)\s*(second|minute|hour|day|week|month|year)s?\s*ago"
         match = re.search(pattern, time_part, re.IGNORECASE)
 
         if not match:
-            return now
+            return None
 
         amount = int(match.group(1))
         unit = match.group(2).lower()
+        # Months and years are approximated; they only matter for stale news
+        deltas = {
+            "second": timedelta(seconds=amount),
+            "minute": timedelta(minutes=amount),
+            "hour": timedelta(hours=amount),
+            "day": timedelta(days=amount),
+            "week": timedelta(weeks=amount),
+            "month": timedelta(days=amount * 30),
+            "year": timedelta(days=amount * 365),
+        }
 
-        # Calculate the datetime
-        if unit == "second":
-            return now - timedelta(seconds=amount)
-        elif unit == "minute":
-            return now - timedelta(minutes=amount)
-        elif unit == "hour":
-            return now - timedelta(hours=amount)
-        elif unit == "day":
-            return now - timedelta(days=amount)
-        elif unit == "week":
-            return now - timedelta(weeks=amount)
-        elif unit == "month":
-            # Approximate: 30 days per month
-            return now - timedelta(days=amount * 30)
-
-        return now
+        return datetime.now(UTC) - deltas[unit]
 
     def fetch_multiple_tickers(
         self,

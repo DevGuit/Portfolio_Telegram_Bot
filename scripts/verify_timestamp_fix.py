@@ -2,7 +2,7 @@
 """Verify that timestamp parsing is working correctly in production."""
 
 import sys
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 # Add parent directory to path to import from resources
@@ -21,7 +21,7 @@ def main():
     test_tickers = ["NVDA", "AAPL", "MSFT"]
 
     all_passed = True
-    current_time = datetime.now()
+    current_time = datetime.now(UTC)  # scraper returns timezone-aware UTC times
 
     for ticker in test_tickers:
         print(f"\n📊 Testing {ticker}:")

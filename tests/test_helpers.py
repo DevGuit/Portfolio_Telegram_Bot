@@ -121,8 +121,6 @@ def test_save_portfolio(temp_paths_file, monkeypatch):
 
     assert data["stocks"] == ["AAPL", "GOOGL", "TSLA"]
     assert data["etf"] == ["INQQ"]
-    assert "last_check" in data
-    assert isinstance(data["last_check"], str)
 
 
 def test_load_telegram_config(temp_paths_file, monkeypatch):

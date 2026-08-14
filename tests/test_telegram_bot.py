@@ -83,8 +83,6 @@ def test_save_portfolio(bot, temp_portfolio):
 
     assert data["stocks"] == ["AAPL", "GOOGL", "TSLA"]
     assert data["etf"] == ["INQQ"]
-    assert "last_check" in data
-    assert "check_interval_minutes" in data
 
 
 @pytest.mark.asyncio
@@ -121,10 +119,12 @@ async def test_cmd_list_with_stocks(bot):
     """Test /list command with stocks in portfolio."""
     mock_update = MagicMock()
     mock_update.message.reply_text = AsyncMock()
+    bot._validate_ticker = AsyncMock(return_value=True)
 
     await bot.cmd_list(mock_update, None)
 
-    mock_update.message.reply_text.assert_called_once()
+    # A "loading" message is sent first, then the validated portfolio
+    assert mock_update.message.reply_text.call_count == 2
     call_args = mock_update.message.reply_text.call_args[0][0]
     assert "AAPL" in call_args
     assert "MSFT" in call_args

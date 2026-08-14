@@ -87,21 +87,37 @@ Portfolio Updates (add/remove stocks and ETFs via chat commands)
     - `asset_type`: "stocks" or "etf" (default: "stocks")
   - `fetch_multiple_tickers(tickers, max_news_per_ticker)`: Batch scraping
     - Accepts dict: `{"stocks": [...], "etf": [...]}` or list (assumes stocks)
-  - `_parse_relative_time(time_text)`: Convert relative timestamps ("1 hour ago") to datetime
+  - `_parse_article_url(heading, fallback_url)`: Resolve the external article link
+  - `_parse_source(time_text)`: Publisher name from the timestamp line
+  - `_parse_absolute_time(time_title)`: Exact publish time from the `title` attribute
+  - `_parse_relative_time(time_text)`: Fallback for relative timestamps ("1 hour ago")
 - **Data Class**: `NewsItem` - timestamp, headline, source, url, ticker
 - **URL Patterns**:
   - Stocks: `https://stockanalysis.com/stocks/{ticker}/` (lowercase ticker)
   - ETFs: `https://stockanalysis.com/etf/{ticker}/` (lowercase ticker)
-- **HTML Parsing**:
-  - Finds H2 heading with "News" text
-  - Searches parent containers for external news links (href contains "/news/" and starts with "http")
-  - News aggregated from TipRanks, Invezz, and other financial sources
+- **HTML Parsing** (rewritten 2026-08-14, see Gotchas):
+  - Each news item is a container with an `<h3>` headline and a `div.text-faded`
+    timestamp; the scraper iterates those divs and keeps the ones next to an `<h3>`
+  - The `div.text-faded` class is also used by the price header, so items without a
+    headline are skipped
+  - The article link is the `<a>` inside the `<h3>`. Video items (common on ETF pages)
+    have no link, and fall back to the ticker page URL — other links inside the
+    container are unrelated ticker links (`/stocks/cat/`) and must not be used
+  - The news section heading is NOT used as an anchor (it was unreliable)
 - **Timestamp Extraction**:
-  - Parses relative time strings: "1 hour ago - TipRanks", "3 minutes ago - Invezz"
-  - Supports seconds, minutes, hours, days, weeks, months
-  - Converts to absolute datetime objects for filtering and display
-  - Located in div with class "text-faded" near news headline
-- **Source Attribution**: Extracts actual source (TipRanks, Invezz) from URL domain
+  - Primary: the `title` attribute of `div.text-faded`, in one of two formats -
+    `2026-08-14T13:54:56.000Z` (ISO/UTC) or `Aug 13, 2026, 6:00 PM EDT` (US market
+    time; offsets in the module-level `timezone_offsets` map)
+  - Fallback: the visible relative text ("7 hours ago - TipRanks"), supporting
+    seconds through years
+  - Items whose time cannot be parsed are dropped, never defaulted to "now"
+  - **All `NewsItem.timestamp` values are timezone-aware, in UTC**, so
+    `astimezone(user_tz)` in `helpers.py` is correct regardless of host timezone
+    (the container runs UTC, the Pi runs CEST)
+- **Source Attribution**: Publisher name taken from the timestamp line after " - "
+  (e.g. "TipRanks", "Schwab Network", "CNBC Television"); works for link-less items
+  and preserves the publisher's casing
+- **Ordering**: Results are sorted newest-first before `max_news` is applied
 - **Dependencies**: `requests` for HTTP, `beautifulsoup4` for HTML parsing, `re` for timestamp parsing
 - **Runnable**: Contains `if __name__ == "__main__":` example with both stocks and ETFs
 
@@ -156,7 +172,9 @@ Portfolio Updates (add/remove stocks and ETFs via chat commands)
 - **Fields**:
   - `stocks`: List of stock ticker symbols (e.g., ["AAPL", "MSFT", "GOOGL"])
   - `etf`: List of ETF ticker symbols (e.g., ["INQQ", "SGLD", "QDV5"])
-  - `last_check`: ISO timestamp of last news fetch
+  - Nothing else: `save_portfolio()` writes exactly these two keys. A `last_check`
+    field was documented but never written or read by any code; it no longer appears
+    here or in the tests.
 - **Modified by**: Telegram bot commands (`/addstock`, `/addetf`, `/remove`)
 - **Backward Compatibility**: Supports old "etfs" key (mapped to "etf" on load)
 - **Note**: Check interval configuration moved to `telegram_config.json`
@@ -243,6 +261,7 @@ uv sync --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy 
 
 ### Development
 - `pytest`: Test runner and framework
+- `pytest-asyncio`: Required for the async bot command tests (`@pytest.mark.asyncio`)
 - `ipykernel`: Jupyter notebook support for interactive testing
 - `ruff`: Fast Python linter and formatter
 
@@ -272,7 +291,7 @@ Edit `json/portfolio.json` and add your stocks:
 ```json
 {
   "stocks": ["AAPL", "MSFT", "GOOGL", "TSLA"],
-  "last_check": null
+  "etf": ["INQQ"]
 }
 ```
 
@@ -371,6 +390,18 @@ When adding features, follow the established patterns documented above.
    - ❌ NASDAQ → ✅ QQQ (Nasdaq-100)
    - ❌ DOW → ✅ DIA (Dow Jones)
 12. **Single-source scraping**: Uses only StockAnalysis for consistent, reliable news
+13. **Scraping breaks silently**: The old parser anchored on the "News" `<h2>` heading and
+   on links whose href contained `/news/`. StockAnalysis changed its markup, and the
+   result was 1 item for a stock page and 0 for an ETF page — no error, just an empty
+   feed. If news volume drops, run `uv run python resources/stockanalysis_scraper.py`
+   first: a healthy stock page yields ~25 items.
+14. **Never default a missing timestamp to `now()`**: the old parser did, so unparsed
+   items looked like breaking news and passed the "today only" filter.
+15. **Timestamps are UTC-aware**: `NewsItem.timestamp` carries `tzinfo`. Comparing it to
+   a naive `datetime.now()` raises `TypeError` - use `datetime.now(UTC)`
+   (see `scripts/verify_timestamp_fix.py`).
+16. **ETFs have almost no news**: INQQ's newest item is from 2025, so the "today only"
+   filter legitimately yields nothing for it. That is the site, not a bug.
 
 ## Troubleshooting
 

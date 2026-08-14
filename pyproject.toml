@@ -21,8 +21,13 @@ dependencies = [
 # Run: uv sync --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
 # This installs PyTorch without CUDA (~200MB vs ~2GB)
 
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
 [dependency-groups]
 dev = [
     "ipykernel>=7.3.0",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
     "ruff>=0.15.22",
 ]

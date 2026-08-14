@@ -4,11 +4,12 @@
     "BMNR",
     "DUOL",
     "NVDA",
-    "PGY",
+    "ORCL",
     "PLTR",
     "RGTI"
   ],
   "etf": [
-    "INQQ"
+    "INQQ",
+    "EXUS"
   ]
 }
